@@ -41,6 +41,10 @@ describe Unnest::Index do
     Unnest::Index.new.add("module A::B; end; class B; end").locate("B", ["A", "B"]).should eq(["A"])
   end
 
+  it "reads a name that repeats the scope as the scope" do
+    Unnest::Index.new.add("module A; class A::X; end; end").locate("X", ["A"]).should eq(["A"])
+  end
+
   it "leaves out the type being defined" do
     index = Unnest::Index.new.add("module A; class X; end; end; class X; end")
     index.locate("X", ["A"], except: ["A", "X"]).should eq([] of String)

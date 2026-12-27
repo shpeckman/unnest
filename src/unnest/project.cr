@@ -20,23 +20,27 @@ class Unnest::Project
 
   def initialize
     @indexes = {} of String => Index
+    # The shard that each folder is in.
+    @roots = {} of String => String?
   end
 
-  # Returns the types that code in *path* can refer to: those of its shard and
-  # the installed ones, or of its folder if it is in no shard.
-  def index(path : String) : Index
-    path = File.realpath(path)
-    folder = File.directory?(path) ? path : File.dirname(path)
-    root = root(folder)
-    # Files in no shard only see their neighbors: the folder may be huge.
-    key = root || path
-    @indexes.put_if_absent(key) do
-      index = Index.new(Project.standard)
-      files = root || folder == path ? Files.all(key) : Files.in(folder)
-      files.concat(shards(root)) if root
-      files.each { |file| Project.add(index, file) }
-      index
+  # Returns the types that code in *file* can refer to: those of its shard and
+  # the installed ones. If it is in no shard, returns those in *path*, the folder
+  # it was found in, or in the files next to it.
+  def index(file : String, path : String) : Index
+    folder = File.dirname(File.realpath(file))
+    if root = root(folder)
+      return @indexes.put_if_absent(root) { build(Files.all(root) + shards(root)) }
     end
+    return @indexes.put_if_absent(folder) { build(Files.in(folder)) } unless File.directory?(path)
+    # The key differs from that of the files next to a file in the same folder.
+    @indexes.put_if_absent(File.join(File.realpath(path), "")) { build(Files.all(path)) }
+  end
+
+  private def build(files : Array(String)) : Index
+    index = Index.new(Project.standard)
+    files.each { |file| Project.add(index, file) }
+    index
   end
 
   # Adds the types in *file*. Folders hold templates and broken examples too,
@@ -56,7 +60,11 @@ class Unnest::Project
   end
 
   private def root(folder : String) : String?
-    [Path[folder], *Path[folder].parents.reverse].find { |path| File.file?(path / MANIFEST) }.try(&.to_s)
+    @roots.put_if_absent(folder) do
+      next folder if File.file?(File.join(folder, MANIFEST))
+      parent = File.dirname(folder)
+      root(parent) unless parent == folder
+    end
   end
 
   # Returns the files of the shards installed in *root*. Shards with a local

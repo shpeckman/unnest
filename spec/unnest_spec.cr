@@ -188,6 +188,23 @@ describe Unnest do
     kept.first.line.should eq(2)
   end
 
+  {
+    "a part of its name is included"        => "module A::B\n  class C\n  end\nend\n\nmodule A\n  include M\nend\n\nmodule M\n  X = 1\n\n  module B\n  end\nend\n",
+    "its name is included at the top level" => "module A\n  class C\n  end\nend\n\ninclude M\n\nmodule M\n  X = 1\n\n  module A\n  end\nend\n",
+    "a part of a name in it is included"    => "module A\n  class B::C\n  end\nend\n\nmodule A\n  include M\nend\n\nmodule M\n  X = 1\n\n  module B\n  end\nend\n",
+    "a part of its name is in a superclass" => "module A::B\n  class C\n  end\nend\n\nclass A < P\nend\n\nclass P\n  module B\n  end\nend\n",
+  }.each do |reason, source|
+    it "keeps a module if #{reason}" do
+      kept = [] of Unnest::Kept
+      Unnest.rewrite(source) { |it| kept << it }.should eq(source)
+      kept.map(&.problem).should eq([Unnest::Index::Problem::Inherited])
+    end
+  end
+
+  it "keeps a module with a type that repeats its name" do
+    expect_unchanged "module A\n  class A::B\n  end\nend\n"
+  end
+
   it "leaves unformatted files without nested types alone" do
     expect_unchanged "x  =  1"
     expect_unchanged ""
@@ -261,6 +278,20 @@ describe Unnest::CLI do
         end
 
         CODE
+    end
+  end
+
+  it "looks names up in the shard of each file" do
+    with_folder do |folder|
+      {"one" => "", "two" => "module A\n  class Exception\n  end\nend\n"}.each do |name, types|
+        Dir.mkdir(File.join(folder, name))
+        File.write(File.join(folder, name, "shard.yml"), "")
+        File.write(File.join(folder, name, "types.cr"), types)
+        File.write(File.join(folder, name, "child.cr"), "module A\n  class B < Exception\n  end\nend\n")
+      end
+      Unnest::CLI.run([folder], IO::Memory.new, IO::Memory.new).should eq(0)
+      File.read(File.join(folder, "one", "child.cr")).should eq("class A::B < Exception\nend\n")
+      File.read(File.join(folder, "two", "child.cr")).should eq("class A::B < A::Exception\nend\n")
     end
   end
 

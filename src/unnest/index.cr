@@ -18,6 +18,8 @@ class Unnest::Index
     Ambiguous
     # The type is private in its namespace.
     Private
+    # The name may mean one that its namespace inherits.
+    Inherited
   end
 
   # A type whose names another one inherits, as written in *scope*.
@@ -63,6 +65,13 @@ class Unnest::Index
     # A private type at the top level is visible in its whole file.
     full = found + [name]
     (2..full.size).any? { |size| any?(full.first(size), &.hidden?) } ? Problem::Private : found
+  end
+
+  # Returns whether *name* may mean a type that *scope* inherits. If so,
+  # `Scope::Name::Type` can declare a type there instead of in a new
+  # `Scope::Name`.
+  def inherits?(name : String, scope : Array(String)) : Bool
+    !inherited(name, scope, nil, Set(String).new).nil?
   end
 
   # :nodoc:

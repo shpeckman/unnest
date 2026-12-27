@@ -54,9 +54,8 @@ module Unnest::CLI
     status = SUCCESS
     project = Project.new
     paths.each do |path|
-      index = project.index(path)
       Files.each(path) do |file|
-        if rewrite(file, index, check, error)
+        if rewrite(file, project.index(file, path), check, error)
           output.puts file
           status = Math.max(status, NESTED) if check
         end

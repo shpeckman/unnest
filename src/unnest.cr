@@ -11,7 +11,8 @@ module Unnest
   class Error < Exception
   end
 
-  # A module that stays because *type*, a name in it, cannot be used outside.
+  # A module that stays because *type*, a name in it or a part of its own, may
+  # mean something else outside.
   record Kept, line : Int32, name : String, type : String, problem : Index::Problem do
     def to_s(io : IO) : Nil
       io << "module " << name << " stays: "
@@ -19,6 +20,7 @@ module Unnest
       in .unknown?   then io << type << " is not declared anywhere"
       in .ambiguous? then io << "a macro or an unknown type may declare " << type
       in .private?   then io << type << " is private"
+      in .inherited? then io << type << " may mean a type from an included module or a superclass"
       end
     end
   end

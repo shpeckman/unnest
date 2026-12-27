@@ -23,6 +23,12 @@ module Unnest::Syntax
     end
   end
 
+  # Returns whether *path* declares a type in *scope* by starting with the name
+  # of *scope* itself.
+  def self.repeats?(path : Crystal::Path, scope : Array(String)) : Bool
+    path.names.size > 1 && path.names.first == scope.last?
+  end
+
   # Adds the paths in *type* that depend on the scope to *found*, without the
   # type parameters *variables*. Returns whether *type* consists only of parts
   # that are known to mean the same once these paths are qualified.

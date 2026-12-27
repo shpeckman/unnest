@@ -58,7 +58,7 @@ end
 
 if `Base` is in `UTCP`, and `class UTCP::Child < Base` if it is at the top level. To find out, `unnest` reads the files of
 the project (the folder with `shard.yml`), the shards in its `lib` folder and the standard library of the installed
-Crystal. For a file outside of a project, it reads the files in the same folder instead.
+Crystal. For a file outside of a project, it reads the folder you named, or the files next to the file you named.
 
 ## What stays nested
 
@@ -68,11 +68,16 @@ A module stays as it is if it
 - holds a type whose superclass is more than a type name, such as `typeof(...)`,
 - has type parameters, a doc comment, or a comment on its first or last line.
 
-It also stays if a name to qualify is declared nowhere, is private, or may be declared by a macro. `unnest` reports these
-modules to standard error:
+It also stays if a name to qualify is declared nowhere, is private, or may be declared by a macro, or if a part of its own
+name may mean a type from an included module or a superclass. `unnest` reports these modules to standard error:
 
 ```
 unnest: src/a.cr:1: module UTCP stays: Base is not declared anywhere
 ```
 
-A macro that makes up a type name from nothing in its call is not noticed. Compile the project after rewriting it.
+Two cases go unnoticed, so review the changes and compile the project:
+
+- A macro call declares a type that is not among its arguments, and a type outside has the same name. The superclass is
+  then the one outside, and the code still compiles.
+- A type is declared after its name is used as a superclass. The name meant a type outside then, but gets qualified, which
+  fails to compile.

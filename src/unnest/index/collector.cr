@@ -38,8 +38,11 @@ struct Unnest::Index::Collector
     end
   end
 
+  # In `A`, `A::B` is the same as `B`.
   private def full(path : Crystal::Path, scope : Array(String)) : Array(String)
-    path.global? ? path.names : scope + path.names
+    return path.names if path.global?
+    scope = scope[0...-1] if Syntax.repeats?(path, scope)
+    scope + path.names
   end
 
   private def declare(path : Crystal::Path, scope : Array(String), hidden : Bool) : Array(String)

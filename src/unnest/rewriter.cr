@@ -19,7 +19,7 @@ class Unnest::Rewriter
   private record Insertion, line : Int32, column : Int32, text : String
 
   # Paths that are looked up outside of the type that they belong to. *type* is
-  # the full name of the type if it does not exist at that point.
+  # the full name of the type, or `nil` for an annotation.
   private record References, paths : Array(Crystal::Path), type : Array(String)? = nil
 
   # Modules that only stay because of a name in them.
@@ -46,7 +46,14 @@ class Unnest::Rewriter
     unless Syntax.children(Syntax.parse(edited)) == expected
       raise Error.new("rewriting would change the code")
     end
-    Crystal.format(edited)
+    format(edited)
+  end
+
+  private def format(source : String) : String
+    Crystal.format(source)
+  rescue problem
+    # The formatter raises plain exceptions on code that it cannot handle.
+    raise Error.new("Crystal's formatter failed: #{problem.message}")
   end
 
   # Returns whether *node* in *namespace* only serves as the namespace of types
@@ -58,9 +65,27 @@ class Unnest::Rewriter
     return false if nodes.empty?
     references = nodes.map { |child| references(child, names) || return false }
     references.each do |reference|
+      reference.type.try { |type| return false unless declarable?(type, names, node) }
       reference.paths.each { |path| return false unless locate(path, names, reference.type, node) }
     end
     true
+  end
+
+  # Returns whether a path declares the type with the full name *type*, instead
+  # of one in a namespace that it inherits.
+  private def declarable?(type : Array(String), scope : Array(String), node : Crystal::ModuleDef) : Bool
+    type.each_with_index do |name, size|
+      break if size == type.size - 1
+      if @index.inherits?(name, type.first(size))
+        keep(node, scope, name, Index::Problem::Inherited)
+        return false
+      end
+    end
+    true
+  end
+
+  private def keep(node : Crystal::ModuleDef, names : Array(String), type : String, problem : Index::Problem) : Nil
+    @kept << Kept.new(node.location.not_nil!.line_number, names.join("::"), type, problem)
   end
 
   private def own_lines?(node : Crystal::ModuleDef) : Bool
@@ -79,7 +104,7 @@ class Unnest::Rewriter
       fixed = node.path.global? || GLOBAL_ANNOTATIONS.any? { |name| node.path.single?(name) }
       References.new(fixed ? [] of Crystal::Path : [node.path])
     when Crystal::ModuleDef, Crystal::Alias, Crystal::AnnotationDef, Crystal::LibDef
-      References.new([] of Crystal::Path) unless node.name.global?
+      type_references(node.name, nil, nil, scope)
     when Crystal::ClassDef
       type_references(node.name, node.superclass, node.type_vars, scope)
     when Crystal::EnumDef
@@ -89,7 +114,7 @@ class Unnest::Rewriter
 
   private def type_references(name : Crystal::Path, type : Crystal::ASTNode?, variables : Array(String)?,
                               scope : Array(String)) : References?
-    return if name.global?
+    return if name.global? || Syntax.repeats?(name, scope)
     paths = [] of Crystal::Path
     return if type && !Syntax.paths(type, variables || [] of String, paths)
     References.new(paths, scope + name.names)
@@ -101,7 +126,7 @@ class Unnest::Rewriter
                      node : Crystal::ModuleDef) : Bool
     found = @index.locate(path.names.first, scope, type)
     if found.is_a?(Index::Problem)
-      @kept << Kept.new(node.location.not_nil!.line_number, scope.join("::"), path.names.join("::"), found)
+      keep(node, scope, path.names.join("::"), found)
       return false
     end
     @namespaces[path] = found
