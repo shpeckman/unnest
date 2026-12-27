@@ -1,0 +1,23 @@
+{
+  "name": "unnest",
+  "version": "0.1.0",
+  "description": "Rewrites Crystal types nested in modules to types named by their full path.",
+  "license": "MIT",
+  "repository": "shpeckman/unnest",
+  "formats": ["tar.gz", "zip", "run"],
+  "platforms": ["x86_64"],
+  "files": ["bin/unnest"],
+  "entrypoint": "bin/unnest",
+  "dependencies": {
+    "bundle": true,
+    "files": [
+      {"source": "README.md", "destination": "share/doc/unnest/README.md"},
+      {"source": "CHANGELOG.md", "destination": "share/doc/unnest/CHANGELOG.md"},
+      {"source": "LICENSE", "destination": "share/doc/unnest/LICENSE"}
+    ]
+  },
+  "installer": {"prefix": "/usr/local"},
+  "actions": {
+    "pre-packaging": [["make", "build"]]
+  }
+}

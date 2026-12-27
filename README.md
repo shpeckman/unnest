@@ -20,13 +20,29 @@ end
 
 ## Install
 
+For x86_64 Linux, download the latest [release](https://github.com/shpeckman/unnest/releases) and run its installer, here
+with the [GitHub CLI](https://cli.github.com):
+
+```sh
+gh release download --repo shpeckman/unnest --pattern '*.run'
+sh unnest-*.run --prefix ~/.local # installs ~/.local/bin/unnest
+```
+
+To replace an installed version, add `--force`. The program needs glibc, PCRE2, the Boehm GC and `libgcc_s`. It asks the
+installed `crystal` where the standard library is; without it, types of the standard library count as unknown.
+
+### From source
+
 Needs Crystal and shards.
 
 ```sh
-make install                 # installs ~/.local/bin/unnest
-make install PREFIX=/opt/unnest
-make uninstall               # same PREFIX
+make                            # builds bin/unnest
+make install                    # installs ~/.local/bin/unnest
+make install PREFIX=/opt/unnest # installs /opt/unnest/bin/unnest
+make uninstall                  # same PREFIX
 ```
+
+`packager build` writes the release archives to `dist/`, made with [Packager](https://github.com/shpeckman/Packager).
 
 ## Usage
 
