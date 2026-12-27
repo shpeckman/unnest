@@ -88,7 +88,7 @@ describe Unnest do
   {
     "constants"          => "module A\n  X = 1\n\n  class B\n  end\nend\n",
     "methods"            => "module A\n  def self.x\n  end\nend\n",
-    "macro calls"        => "module A\n  record B, x : Int32\nend\n",
+    "macro calls"        => "module A\n  make B, x : Int32\nend\n",
     "unknown superclass" => "module A\n  class B < C\n  end\nend\n",
     "unknown enum base"  => "module A\n  enum B : C\n    X\n  end\nend\n",
     "unknown annotation" => "module A\n  @[C]\n  class B\n  end\nend\n",
@@ -171,6 +171,36 @@ describe Unnest do
       AFTER
   end
 
+  it "moves records" do
+    expect_rewrite <<-BEFORE, <<-AFTER
+      module A
+        # A point.
+        record Point, x : Int32, y : Item = Item.new do
+          def twice
+            x * 2
+          end
+        end
+
+        private record(Item)
+      end
+
+      BEFORE
+      # A point.
+      record A::Point, x : Int32, y : Item = Item.new do
+        def twice
+          x * 2
+        end
+      end
+
+      private record(A::Item)
+
+      AFTER
+  end
+
+  it "keeps a module with a global record" do
+    expect_unchanged "module A\n  record ::B\nend\n"
+  end
+
   it "moves libraries" do
     expect_rewrite "module A\n  @[Link(\"m\")]\n  lib B\n  end\nend\n\nannotation Link\nend\n",
       "@[Link(\"m\")]\nlib A::B\nend\n\nannotation Link\nend\n"
@@ -212,7 +242,7 @@ describe Unnest do
     "module A\n  class B\n  end\n  def x\n  end\nend"           => {4, "it holds the method x"},
     "module A\n  class B\n  end\n  def self.x\n  end\nend"      => {4, "it holds the method self.x"},
     "module A\n  class B\n  end\n  macro x\n  end\nend"         => {4, "it holds the macro x"},
-    "module A\n  record B\nend"                                 => {2, "it calls record"},
+    "module A\n  class B\n  end\n  make C\nend"                 => {4, "it calls make"},
     "module A\n  class B\n  end\n  include C\nend"              => {4, "it includes C"},
     "module A\n  class B\n  end\n  extend self\nend"            => {4, "it extends self"},
     "module A\n  class B\n  end\n  {% if true %}{% end %}\nend" => {4, "it holds macro code"},

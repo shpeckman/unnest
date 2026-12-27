@@ -151,7 +151,11 @@ class Unnest::Rewriter
     when Crystal::Macro
       {Reason::Macro, node.name}
     when Crystal::Call
-      {Reason::Call, node.obj ? "#{node.obj}.#{node.name}" : node.name}
+      if name = Syntax.record(node)
+        type_obstacle(name, nil, scope)
+      else
+        {Reason::Call, node.obj ? "#{node.obj}.#{node.name}" : node.name}
+      end
     when Crystal::Include
       {Reason::Include, node.name.to_s}
     when Crystal::Extend
@@ -188,6 +192,9 @@ class Unnest::Rewriter
       type_references(node.name, node.superclass, node.type_vars, scope)
     when Crystal::EnumDef
       type_references(node.name, node.base_type, nil, scope)
+    when Crystal::Call
+      name = Syntax.record(node)
+      name ? type_references(name, nil, nil, scope) : References.new([] of Crystal::Path)
     else
       References.new([] of Crystal::Path)
     end
@@ -221,6 +228,8 @@ class Unnest::Rewriter
     case node
     when Crystal::ClassDef, Crystal::ModuleDef, Crystal::EnumDef, Crystal::Alias, Crystal::AnnotationDef, Crystal::LibDef
       qualify(node.name, scope)
+    when Crystal::Call
+      Syntax.record(node).try { |name| qualify(name, scope) }
     end
   end
 
