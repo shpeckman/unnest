@@ -38,11 +38,46 @@ unnest --check src/ # lists files to rewrite; exits with 1 if any
 The exit status is 2 on errors. In a folder, `unnest` skips hidden files and the `lib` folder of a shard. Files that it
 rewrites also get the style of `crystal tool format`.
 
+## Names
+
+Superclasses, enum base types and annotations are looked up outside of the type, so `unnest` qualifies them:
+
+```crystal
+module UTCP
+  class Child < Base
+  end
+end
+```
+
+becomes
+
+```crystal
+class UTCP::Child < UTCP::Base
+end
+```
+
+if `Base` is in `UTCP`, and `class UTCP::Child < Base` if it is at the top level. To find out, `unnest` reads the files of
+the project (the folder with `shard.yml`), the shards in its `lib` folder and the standard library of the installed
+Crystal. For a file outside of a project, it reads the folder you named, or the files next to the file you named.
+
 ## What stays nested
 
 A module stays as it is if it
 
-- holds anything but classes, structs, modules and enums, such as constants, methods, macro calls or aliases,
-- holds a type with a superclass, enum base type or annotation, which may mean another type outside of the module
-  (`@[Flags]` and names that start with `::` are fine),
+- is empty, or holds anything but type definitions, such as constants, methods, macro calls or `include`,
+- holds a type whose superclass is more than a type name, such as `typeof(...)`,
 - has type parameters, a doc comment, or a comment on its first or last line.
+
+It also stays if a name to qualify is declared nowhere, is private, or may be declared by a macro, or if a part of its own
+name may mean a type from an included module or a superclass. `unnest` reports these modules to standard error:
+
+```
+unnest: src/a.cr:1: module UTCP stays: Base is not declared anywhere
+```
+
+Two cases go unnoticed, so review the changes and compile the project:
+
+- A macro call declares a type that is not among its arguments, and a type outside has the same name. The superclass is
+  then the one outside, and the code still compiles.
+- A type is declared after its name is used as a superclass. The name meant a type outside then, but gets qualified, which
+  fails to compile.

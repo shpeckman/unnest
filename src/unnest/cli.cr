@@ -3,6 +3,7 @@
 require "option_parser"
 require "../unnest"
 require "./files"
+require "./project"
 
 # :nodoc:
 module Unnest::CLI
@@ -10,7 +11,7 @@ module Unnest::CLI
     Usage: unnest [options] file | folder ...
 
     Rewrites Crystal types nested in modules to types named by their full path, in place.
-    Prints the path of each file it changes.
+    Prints the path of each file it changes, and to standard error the modules that stay because of a name in them.
 
     TEXT
 
@@ -51,9 +52,10 @@ module Unnest::CLI
     end
 
     status = SUCCESS
+    project = Project.new
     paths.each do |path|
       Files.each(path) do |file|
-        if rewrite(file, check)
+        if rewrite(file, project.index(file, path), check, error)
           output.puts file
           status = Math.max(status, NESTED) if check
         end
@@ -70,9 +72,9 @@ module Unnest::CLI
 
   # Rewrites the file at *path*, without writing it if *check*, and returns
   # whether that changes it.
-  private def self.rewrite(path : String, check : Bool) : Bool
+  private def self.rewrite(path : String, index : Index, check : Bool, error : IO) : Bool
     source = File.read(path)
-    rewritten = Unnest.rewrite(source)
+    rewritten = Unnest.rewrite(source, index) { |kept| error.puts "unnest: #{path}:#{kept.line}: #{kept}" }
     return false if rewritten == source
     File.write(path, rewritten) unless check
     true

@@ -1,4 +1,4 @@
-# src/cli.cr
+# src/main.cr
 
 require "./unnest/cli"
 

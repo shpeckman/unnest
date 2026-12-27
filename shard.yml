@@ -9,7 +9,7 @@ description: |
 
 targets:
   unnest:
-    main: src/cli.cr
+    main: src/main.cr
 
 crystal: ">= 1.23.0-dev"
 
