@@ -2,9 +2,9 @@
 
 require "./spec_helper"
 
-private UNKNOWN   = Unnest::Index::Problem::Unknown
-private AMBIGUOUS = Unnest::Index::Problem::Ambiguous
-private PRIVATE   = Unnest::Index::Problem::Private
+private UNKNOWN   = Unnest::Reason::Unknown
+private AMBIGUOUS = Unnest::Reason::Ambiguous
+private PRIVATE   = Unnest::Reason::Private
 
 describe Unnest::Index do
   # Each finds the name `X` in the scope `A::B`.

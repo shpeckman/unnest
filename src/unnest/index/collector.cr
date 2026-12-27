@@ -7,9 +7,6 @@ struct Unnest::Index::Collector
   # A declaration in the text of a macro. The name may be made by the macro.
   private DECLARATION = /\b(?:class|struct|module|enum|alias|annotation|lib|record)\s+((?:[A-Z]\w*(?:::)?)*)(\{)?/
 
-  # The macro of the standard library that declares a struct.
-  private RECORD = "record"
-
   def initialize(@index : Index)
   end
 
@@ -60,7 +57,7 @@ struct Unnest::Index::Collector
   # level, calls such as `describe Foo` are far more common.
   private def collect_call(node : Crystal::Call, scope : Array(String), hidden : Bool) : Nil
     return if node.obj
-    if node.name == RECORD && (path = node.args.first?).is_a?(Crystal::Path)
+    if path = Syntax.record(node)
       declare(path, scope, hidden)
     elsif !scope.empty?
       node.args.each do |argument|

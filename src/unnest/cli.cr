@@ -23,11 +23,12 @@ module Unnest::CLI
 
   # Runs the tool with the command line *args* and returns the exit status.
   def self.run(args : Array(String), output : IO, error : IO) : Int32
-    check = diff = help = version = false
+    check = diff = verbose = help = version = false
     parser = OptionParser.new do |options|
       options.banner = BANNER
       options.on("-c", "--check", "List files to rewrite instead of writing them; exit with 1 if any") { check = true }
       options.on("-d", "--diff", "Show the changes instead of writing them") { diff = true }
+      options.on("-v", "--verbose", "Also tell why modules stay that hold more than types") { verbose = true }
       options.on("--version", "Show the version") { version = true }
       options.on("-h", "--help", "Show this help") { help = true }
     end
@@ -57,7 +58,7 @@ module Unnest::CLI
     project = Project.new
     paths.each do |path|
       Files.each(path) do |file|
-        text = rewrite(file, project.index(file, path), error) || next
+        text = rewrite(file, project.index(file, path), verbose, error) || next
         if diff
           output.print Diff.unified(file, text)
         else
@@ -77,9 +78,12 @@ module Unnest::CLI
   end
 
   # Returns the new text of the file at *path*, or `nil` if it stays the same.
-  private def self.rewrite(path : String, index : Index, error : IO) : String?
+  # Reports modules that stay because of a name, and all others if *verbose*.
+  private def self.rewrite(path : String, index : Index, verbose : Bool, error : IO) : String?
     source = File.read(path)
-    rewritten = Unnest.rewrite(source, index) { |kept| error.puts "unnest: #{path}:#{kept.line}: #{kept}" }
+    rewritten = Unnest.rewrite(source, index) do |kept|
+      error.puts "unnest: #{path}:#{kept.line}: #{kept}" if verbose || kept.reason.name?
+    end
     rewritten unless rewritten == source
   end
 end
