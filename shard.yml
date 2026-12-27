@@ -1,0 +1,16 @@
+name: unnest
+version: 0.1.0
+
+authors:
+  - shpeckman
+
+description: |
+  Rewrites Crystal types nested in modules to types named by their full path.
+
+targets:
+  unnest:
+    main: src/cli.cr
+
+crystal: ">= 1.23.0-dev"
+
+license: MIT
