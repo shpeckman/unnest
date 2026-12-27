@@ -2,6 +2,7 @@
 
 require "option_parser"
 require "../unnest"
+require "./diff"
 require "./files"
 require "./project"
 
@@ -22,10 +23,11 @@ module Unnest::CLI
 
   # Runs the tool with the command line *args* and returns the exit status.
   def self.run(args : Array(String), output : IO, error : IO) : Int32
-    check = help = version = false
+    check = diff = help = version = false
     parser = OptionParser.new do |options|
       options.banner = BANNER
       options.on("-c", "--check", "List files to rewrite instead of writing them; exit with 1 if any") { check = true }
+      options.on("-d", "--diff", "Show the changes instead of writing them") { diff = true }
       options.on("--version", "Show the version") { version = true }
       options.on("-h", "--help", "Show this help") { help = true }
     end
@@ -55,10 +57,14 @@ module Unnest::CLI
     project = Project.new
     paths.each do |path|
       Files.each(path) do |file|
-        if rewrite(file, project.index(file, path), check, error)
+        text = rewrite(file, project.index(file, path), error) || next
+        if diff
+          output.print Diff.unified(file, text)
+        else
+          File.write(file, text) unless check
           output.puts file
-          status = Math.max(status, NESTED) if check
         end
+        status = Math.max(status, NESTED) if check
       rescue failure : IO::Error | Error
         error.puts "unnest: #{file}: #{failure.message}"
         status = FAILURE
@@ -70,13 +76,10 @@ module Unnest::CLI
     status
   end
 
-  # Rewrites the file at *path*, without writing it if *check*, and returns
-  # whether that changes it.
-  private def self.rewrite(path : String, index : Index, check : Bool, error : IO) : Bool
+  # Returns the new text of the file at *path*, or `nil` if it stays the same.
+  private def self.rewrite(path : String, index : Index, error : IO) : String?
     source = File.read(path)
     rewritten = Unnest.rewrite(source, index) { |kept| error.puts "unnest: #{path}:#{kept.line}: #{kept}" }
-    return false if rewritten == source
-    File.write(path, rewritten) unless check
-    true
+    rewritten unless rewritten == source
   end
 end

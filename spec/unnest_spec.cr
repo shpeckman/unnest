@@ -238,6 +238,45 @@ describe Unnest::CLI do
     end
   end
 
+  it "shows the changes without writing them" do
+    with_folder do |folder|
+      path = File.join(folder, "a.cr")
+      nested = "module A\n  class B\n  end\nend"
+      File.write(path, nested)
+      diff = <<-DIFF
+        --- a#{path}
+        +++ b#{path}
+        @@ -1,4 +1,2 @@
+        -module A
+        -  class B
+        -  end
+        -end
+        \\ No newline at end of file
+        +class A::B
+        +end
+
+        DIFF
+
+      {["--diff"] => 0, ["--diff", "--check"] => 1}.each do |options, status|
+        output = IO::Memory.new
+        error = IO::Memory.new
+        Unnest::CLI.run([*options, folder], output, error).should eq(status)
+        output.to_s.should eq(diff)
+        error.to_s.should be_empty
+        File.read(path).should eq(nested)
+      end
+    end
+  end
+
+  it "shows nothing if nothing changes" do
+    with_folder do |folder|
+      File.write(File.join(folder, "a.cr"), "class A::B\nend\n")
+      output = IO::Memory.new
+      Unnest::CLI.run(["--diff", "--check", folder], output, output).should eq(0)
+      output.to_s.should be_empty
+    end
+  end
+
   it "looks names up in the project, its shards and the standard library" do
     with_folder do |folder|
       shard = File.join(folder, "shard", "src")
