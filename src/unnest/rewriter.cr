@@ -1,7 +1,8 @@
 # src/unnest/rewriter.cr
 
-require "compiler/crystal/syntax"
 require "compiler/crystal/tools/formatter"
+require "./index"
+require "./syntax"
 
 # :nodoc:
 #
@@ -11,53 +12,55 @@ class Unnest::Rewriter
   # A module line that holds nothing else, such as a comment or a type.
   private HEADER = /\A\s*module\s+[^\s;#(]+\s*\z/
 
-  # The annotation that the compiler finds from every scope.
-  private GLOBAL_ANNOTATION = "Flags"
+  # The annotations that the compiler finds from every scope.
+  private GLOBAL_ANNOTATIONS = {"Flags", "Primitive"}
 
   # Text to insert before a character of a line. Both count from 0.
   private record Insertion, line : Int32, column : Int32, text : String
 
-  def initialize(@source : String)
+  # Paths that are looked up outside of the type that they belong to. *type* is
+  # the full name of the type if it does not exist at that point.
+  private record References, paths : Array(Crystal::Path), type : Array(String)? = nil
+
+  # Modules that only stay because of a name in them.
+  getter kept = [] of Kept
+
+  def initialize(@source : String, @index : Index)
     @lines = [] of String
     @removed = Set(Int32).new
     @insertions = [] of Insertion
+    # Namespaces of the paths to qualify.
+    @namespaces = {} of Crystal::Path => Array(String)
+    @namespaces.compare_by_identity
   end
 
   def rewrite : String
-    raise Error.new("not valid UTF-8") unless @source.valid_encoding?
+    nodes = Syntax.children(Syntax.parse(@source, doc: true))
     @lines = @source.lines(chomp: false)
-    expected = children(parse(@source)).flat_map do |node|
-      node.is_a?(Crystal::ModuleDef) && removable?(node) ? flatten(node, [] of String) : [node]
+    expected = nodes.flat_map do |node|
+      node.is_a?(Crystal::ModuleDef) && removable?(node, [] of String) ? flatten(node, [] of String) : [node]
     end
     return @source if @removed.empty?
 
     edited = apply
-    raise Error.new("rewriting would change the code") unless children(parse(edited)) == expected
-    Crystal.format(edited)
-  rescue problem : Crystal::SyntaxException
-    raise Error.new("syntax error at #{problem.line_number}:#{problem.column_number}: #{problem.message}")
-  end
-
-  private def parse(source : String) : Crystal::ASTNode
-    parser = Crystal::Parser.new(source)
-    parser.wants_doc = true
-    parser.parse
-  end
-
-  private def children(node : Crystal::ASTNode) : Array(Crystal::ASTNode)
-    case node
-    when Crystal::Expressions then node.expressions
-    when Crystal::Nop         then [] of Crystal::ASTNode
-    else                           [node] of Crystal::ASTNode
+    unless Syntax.children(Syntax.parse(edited)) == expected
+      raise Error.new("rewriting would change the code")
     end
+    Crystal.format(edited)
   end
 
-  # Returns whether *node* only serves as the namespace of types that can move
-  # out of it.
-  private def removable?(node : Crystal::ModuleDef) : Bool
+  # Returns whether *node* in *namespace* only serves as the namespace of types
+  # that can move out of it.
+  private def removable?(node : Crystal::ModuleDef, namespace : Array(String)) : Bool
     return false if node.type_vars || node.doc || !own_lines?(node)
-    nodes = children(node.body)
-    !nodes.empty? && nodes.all? { |child| movable?(child) }
+    names = namespace + node.name.names
+    nodes = Syntax.children(node.body)
+    return false if nodes.empty?
+    references = nodes.map { |child| references(child, names) || return false }
+    references.each do |reference|
+      reference.paths.each { |path| return false unless locate(path, names, reference.type, node) }
+    end
+    true
   end
 
   private def own_lines?(node : Crystal::ModuleDef) : Bool
@@ -66,22 +69,43 @@ class Unnest::Rewriter
     HEADER.matches?(@lines[first.line_number - 1]) && @lines[last.line_number - 1].strip == "end"
   end
 
-  # Superclasses, enum base types and annotations are looked up outside of the
-  # type, so moving it can change what they refer to.
-  private def movable?(node : Crystal::ASTNode) : Bool
+  # Returns the references of *node* to qualify when it moves out of *scope*, or
+  # `nil` if it cannot move.
+  private def references(node : Crystal::ASTNode, scope : Array(String)) : References?
     case node
-    when Crystal::VisibilityModifier then movable?(node.exp)
-    when Crystal::Annotation         then node.path.single?(GLOBAL_ANNOTATION)
-    when Crystal::ModuleDef          then !node.name.global?
-    when Crystal::ClassDef           then !node.name.global? && fixed?(node.superclass)
-    when Crystal::EnumDef            then !node.name.global? && fixed?(node.base_type)
-    else                                  false
+    when Crystal::VisibilityModifier
+      references(node.exp, scope)
+    when Crystal::Annotation
+      fixed = node.path.global? || GLOBAL_ANNOTATIONS.any? { |name| node.path.single?(name) }
+      References.new(fixed ? [] of Crystal::Path : [node.path])
+    when Crystal::ModuleDef, Crystal::Alias, Crystal::AnnotationDef, Crystal::LibDef
+      References.new([] of Crystal::Path) unless node.name.global?
+    when Crystal::ClassDef
+      type_references(node.name, node.superclass, node.type_vars, scope)
+    when Crystal::EnumDef
+      type_references(node.name, node.base_type, nil, scope)
     end
   end
 
-  # Returns whether *type* means the same in every scope.
-  private def fixed?(type : Crystal::ASTNode?) : Bool
-    type.nil? || (type.is_a?(Crystal::Path) && type.global?)
+  private def type_references(name : Crystal::Path, type : Crystal::ASTNode?, variables : Array(String)?,
+                              scope : Array(String)) : References?
+    return if name.global?
+    paths = [] of Crystal::Path
+    return if type && !Syntax.paths(type, variables || [] of String, paths)
+    References.new(paths, scope + name.names)
+  end
+
+  # Finds the namespace of *path* in *scope*. Reports *node* as kept if that
+  # fails.
+  private def locate(path : Crystal::Path, scope : Array(String), type : Array(String)?,
+                     node : Crystal::ModuleDef) : Bool
+    found = @index.locate(path.names.first, scope, type)
+    if found.is_a?(Index::Problem)
+      @kept << Kept.new(node.location.not_nil!.line_number, scope.join("::"), path.names.join("::"), found)
+      return false
+    end
+    @namespaces[path] = found
+    true
   end
 
   # Records the edits that remove *node*, and returns the nodes that replace it.
@@ -89,25 +113,31 @@ class Unnest::Rewriter
     names = namespace + node.name.names
     @removed << node.location.not_nil!.line_number - 1
     @removed << node.end_location.not_nil!.line_number - 1
-    children(node.body).flat_map do |child|
-      if child.is_a?(Crystal::ModuleDef) && removable?(child)
+    Syntax.children(node.body).flat_map do |child|
+      if child.is_a?(Crystal::ModuleDef) && removable?(child, names)
         flatten(child, names)
       else
-        qualify(child, names)
+        move(child, names)
         [child]
       end
     end
   end
 
-  private def qualify(node : Crystal::ASTNode, names : Array(String)) : Nil
+  private def move(node : Crystal::ASTNode, scope : Array(String)) : Nil
+    references(node, scope).try &.paths.each { |path| qualify(path, @namespaces[path]) }
+    node = node.exp if node.is_a?(Crystal::VisibilityModifier)
     case node
-    when Crystal::VisibilityModifier
-      qualify(node.exp, names)
-    when Crystal::ClassDef, Crystal::ModuleDef, Crystal::EnumDef
-      location = node.name.location.not_nil!
-      @insertions << Insertion.new(location.line_number - 1, location.column_number - 1, "#{names.join("::")}::")
-      node.name = Crystal::Path.new(names + node.name.names)
+    when Crystal::ClassDef, Crystal::ModuleDef, Crystal::EnumDef, Crystal::Alias, Crystal::AnnotationDef, Crystal::LibDef
+      qualify(node.name, scope)
     end
+  end
+
+  private def qualify(path : Crystal::Path, namespace : Array(String)) : Nil
+    return if namespace.empty?
+    location = path.location.not_nil!
+    text = "#{namespace.join("::")}::"
+    @insertions << Insertion.new(location.line_number - 1, location.column_number - 1, text)
+    path.names = namespace + path.names
   end
 
   private def apply : String

@@ -89,10 +89,9 @@ describe Unnest do
     "constants"          => "module A\n  X = 1\n\n  class B\n  end\nend\n",
     "methods"            => "module A\n  def self.x\n  end\nend\n",
     "macro calls"        => "module A\n  record B, x : Int32\nend\n",
-    "aliases"            => "module A\n  alias B = Int32\nend\n",
-    "superclasses"       => "module A\n  class B < C\n  end\nend\n",
-    "enum base types"    => "module A\n  enum B : C\n    X\n  end\nend\n",
-    "annotations"        => "module A\n  @[C]\n  class B\n  end\nend\n",
+    "unknown superclass" => "module A\n  class B < C\n  end\nend\n",
+    "unknown enum base"  => "module A\n  enum B : C\n    X\n  end\nend\n",
+    "unknown annotation" => "module A\n  @[C]\n  class B\n  end\nend\n",
     "global names"       => "module A\n  class ::B\n  end\nend\n",
     "type parameters"    => "module A(T)\n  class B\n  end\nend\n",
     "a doc comment"      => "# Doc.\nmodule A\n  class B\n  end\nend\n",
@@ -106,6 +105,87 @@ describe Unnest do
 
   it "moves types with a global superclass" do
     expect_rewrite "module A\n  class B < ::C\n  end\nend\n", "class A::B < ::C\nend\n"
+  end
+
+  it "qualifies superclasses, enum base types and annotations" do
+    expect_rewrite <<-BEFORE, <<-AFTER
+      class Top
+      end
+
+      module A
+        alias Number = UInt8
+
+        annotation Note
+        end
+
+        class Base(T, U)
+        end
+
+        class Item
+        end
+
+        @[Note(Item)]
+        class Child(T) < Base(T, Item | Array(Item) | Top)
+        end
+
+        enum Kind : Number
+          X
+        end
+
+        class Other < Top
+        end
+      end
+
+      class Array(T)
+      end
+
+      BEFORE
+      class Top
+      end
+
+      alias A::Number = UInt8
+
+      annotation A::Note
+      end
+
+      class A::Base(T, U)
+      end
+
+      class A::Item
+      end
+
+      @[A::Note(Item)]
+      class A::Child(T) < A::Base(T, A::Item | Array(A::Item) | Top)
+      end
+
+      enum A::Kind : A::Number
+        X
+      end
+
+      class A::Other < Top
+      end
+
+      class Array(T)
+      end
+
+      AFTER
+  end
+
+  it "moves libraries" do
+    expect_rewrite "module A\n  @[Link(\"m\")]\n  lib B\n  end\nend\n\nannotation Link\nend\n",
+      "@[Link(\"m\")]\nlib A::B\nend\n\nannotation Link\nend\n"
+  end
+
+  it "takes a superclass with the name of the type from outside" do
+    expect_rewrite "module A\n  class E < E\n  end\nend\n\nclass E\nend\n", "class A::E < E\nend\n\nclass E\nend\n"
+  end
+
+  it "reports modules that stay because of a name" do
+    source = "module A\n  module B\n    class C < D::E\n    end\n  end\nend\n"
+    kept = [] of Unnest::Kept
+    Unnest.rewrite(source) { |it| kept << it }.should eq("module A::B\n  class C < D::E\n  end\nend\n")
+    kept.map(&.to_s).should eq(["module A::B stays: D::E is not declared anywhere"])
+    kept.first.line.should eq(2)
   end
 
   it "leaves unformatted files without nested types alone" do
@@ -138,6 +218,61 @@ describe Unnest::CLI do
       File.read(path).should eq("class A::B\nend\n")
       File.read(skipped).should eq(nested)
       Unnest::CLI.run(["--check", folder], output, output).should eq(0)
+    end
+  end
+
+  it "looks names up in the project, its shards and the standard library" do
+    with_folder do |folder|
+      shard = File.join(folder, "shard", "src")
+      Dir.mkdir_p(shard)
+      File.write(File.join(shard, "a.cr"), "module A\n  class FromShard\n  end\nend\n")
+
+      project = File.join(folder, "project")
+      Dir.mkdir_p(File.join(project, "lib"))
+      File.symlink(File.join(folder, "shard"), File.join(project, "lib", "shard"))
+      File.write(File.join(project, "shard.yml"), "")
+      File.write(File.join(project, "broken.cr"), "module")
+      File.write(File.join(project, "base.cr"), "module A\n  X = 1\n\n  class Base\n  end\nend\n")
+      path = File.join(project, "child.cr")
+      File.write(path, <<-CODE)
+        module A
+          class B < Base
+          end
+
+          class C < FromShard
+          end
+
+          class D < Exception
+          end
+        end
+        CODE
+
+      error = IO::Memory.new
+      Unnest::CLI.run([path], IO::Memory.new, error).should eq(0)
+      error.to_s.should be_empty
+      File.read(path).should eq(<<-CODE)
+        class A::B < A::Base
+        end
+
+        class A::C < A::FromShard
+        end
+
+        class A::D < Exception
+        end
+
+        CODE
+    end
+  end
+
+  it "reports modules that stay to standard error" do
+    with_folder do |folder|
+      path = File.join(folder, "a.cr")
+      File.write(path, "module A\n  class B < Missing\n  end\nend\n")
+      output = IO::Memory.new
+      error = IO::Memory.new
+      Unnest::CLI.run([path], output, error).should eq(0)
+      output.to_s.should be_empty
+      error.to_s.should eq("unnest: #{path}:1: module A stays: Missing is not declared anywhere\n")
     end
   end
 
