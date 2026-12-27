@@ -61,6 +61,24 @@ unnest --verbose --check src/ # also tells why modules stay that hold more than 
 `--diff` needs the `diff` program. Its output works with `git apply` and `patch -p1`. With `--check` as well, `unnest`
 shows the changes and exits with 1 if there are any.
 
+### Commit
+
+In the folder of a shard, this does the whole job in any shell:
+
+```sh
+unnest --commit                        # flattens src and spec, runs the specs and commits
+unnest --commit --branch flat src/a.cr # on a new branch flat, only this file
+unnest --commit --no-spec              # does not run the specs
+```
+
+On `main` or `master`, it starts the branch `refactor/unnest` first. On any other branch, it stays there, unless you name
+a new one. It never merges or pushes. It refuses to start with uncommitted changes or missing dependencies, and writes
+nothing if a file cannot be rewritten. If the specs fail, it exits with 1 and leaves the changes uncommitted.
+
+Do not run the specs of another project at the same time: Crystal builds all of them to the same temporary file.
+
+### Details
+
 The exit status is 2 on errors. In a folder, `unnest` skips hidden files and the `lib` folder of a shard. Files that it
 rewrites also get the style of `crystal tool format`.
 
