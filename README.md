@@ -33,7 +33,11 @@ make uninstall               # same PREFIX
 ```sh
 unnest src/         # rewrites files in place and prints their paths
 unnest --check src/ # lists files to rewrite; exits with 1 if any
+unnest --diff src/  # shows the changes without writing them
 ```
+
+`--diff` needs the `diff` program. Its output works with `git apply` and `patch -p1`. With `--check` as well, `unnest`
+shows the changes and exits with 1 if there are any.
 
 The exit status is 2 on errors. In a folder, `unnest` skips hidden files and the `lib` folder of a shard. Files that it
 rewrites also get the style of `crystal tool format`.
