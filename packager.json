@@ -1,6 +1,6 @@
 {
   "name": "unnest",
-  "version": "0.1.1",
+  "version": "0.2.0",
   "description": "Rewrites Crystal types nested in modules to types named by their full path.",
   "license": "MIT",
   "repository": "shpeckman/unnest",

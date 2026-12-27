@@ -108,7 +108,8 @@ Crystal. For a file outside of a project, it reads the folder you named, or the 
 
 A module stays as it is if it
 
-- is empty, or holds anything but type definitions, such as constants, methods, macro calls or `include`,
+- is empty, or holds anything but type definitions, such as constants, methods, `include` or macro calls
+  other than `record`,
 - holds a type whose superclass takes more than type names, as in `class A < B(typeof(x))`,
 - has type parameters, a doc comment, or a comment on its first or last line.
 
