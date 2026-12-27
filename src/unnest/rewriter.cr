@@ -22,7 +22,7 @@ class Unnest::Rewriter
   # the full name of the type, or `nil` for an annotation.
   private record References, paths : Array(Crystal::Path), type : Array(String)? = nil
 
-  # Modules that only stay because of a name in them.
+  # Why modules with types in them stay.
   getter kept = [] of Kept
 
   def initialize(@source : String, @index : Index)
@@ -57,35 +57,69 @@ class Unnest::Rewriter
   end
 
   # Returns whether *node* in *namespace* only serves as the namespace of types
-  # that can move out of it.
+  # that can move out of it. Adds the reasons to `#kept` if not.
   private def removable?(node : Crystal::ModuleDef, namespace : Array(String)) : Bool
-    return false if node.type_vars || node.doc || !own_lines?(node)
     names = namespace + node.name.names
-    nodes = Syntax.children(node.body)
-    return false if nodes.empty?
-    references = nodes.map { |child| references(child, names) || return false }
-    references.each do |reference|
-      reference.type.try { |type| return false unless declarable?(type, names, node) }
-      reference.paths.each { |path| return false unless locate(path, names, reference.type, node) }
-    end
-    true
+    children = Syntax.children(node.body)
+    # Without a type in it, there is nothing to move.
+    return false unless children.any? { |child| Syntax.type?(child) }
+    found = structure(node, children, names)
+    found = names(children, names) if found.empty?
+    @kept.concat(found)
+    found.empty?
   end
 
-  # Returns whether a path declares the type with the full name *type*, instead
-  # of one in a namespace that it inherits.
-  private def declarable?(type : Array(String), scope : Array(String), node : Crystal::ModuleDef) : Bool
-    type.each_with_index do |name, size|
-      break if size == type.size - 1
-      if @index.inherits?(name, type.first(size))
-        keep(node, scope, name, Index::Problem::Inherited)
-        return false
+  # Returns what in the module *node* has no place outside of it, the first of
+  # each kind.
+  private def structure(node : Crystal::ModuleDef, children : Array(Crystal::ASTNode),
+                        names : Array(String)) : Array(Kept)
+    found = [] of Kept
+    found << kept(node, names, :documented) if node.doc
+    if node.type_vars
+      found << kept(node, names, :generic)
+    elsif !own_lines?(node)
+      found << kept(node, names, :shared_line)
+    end
+    children.each do |child|
+      if obstacle = obstacle(child, names)
+        reason, subject = obstacle
+        found << kept(child, names, reason, subject)
       end
     end
-    true
+    found.uniq!(&.reason)
   end
 
-  private def keep(node : Crystal::ModuleDef, names : Array(String), type : String, problem : Index::Problem) : Nil
-    @kept << Kept.new(node.location.not_nil!.line_number, names.join("::"), type, problem)
+  # Returns the names in *children* that may mean something else outside of the
+  # module *names*, and remembers the namespaces of the others.
+  private def names(children : Array(Crystal::ASTNode), names : Array(String)) : Array(Kept)
+    found = [] of Kept
+    children.each do |child|
+      references = references(child, names)
+      if (type = references.type) && (name = inherited(type))
+        found << kept(child, names, :inherited, name)
+      end
+      references.paths.each do |path|
+        namespace = @index.locate(path.names.first, names, references.type)
+        if namespace.is_a?(Reason)
+          found << kept(path, names, namespace, path.names.join("::"))
+        else
+          @namespaces[path] = namespace
+        end
+      end
+    end
+    found.uniq! { |kept| {kept.reason, kept.subject} }
+  end
+
+  private def kept(node : Crystal::ASTNode, names : Array(String), reason : Reason, subject : String = "") : Kept
+    Kept.new(node.location.not_nil!.line_number, names.join("::"), reason, subject)
+  end
+
+  # Returns the part of *type*, a full name, that may mean one that the parts
+  # before it inherit. A path would then declare the type there.
+  private def inherited(type : Array(String)) : String?
+    type.each_with_index do |name, size|
+      return name if size < type.size - 1 && @index.inherits?(name, type.first(size))
+    end
   end
 
   private def own_lines?(node : Crystal::ModuleDef) : Bool
@@ -94,9 +128,54 @@ class Unnest::Rewriter
     HEADER.matches?(@lines[first.line_number - 1]) && @lines[last.line_number - 1].strip == "end"
   end
 
-  # Returns the references of *node* to qualify when it moves out of *scope*, or
-  # `nil` if it cannot move.
-  private def references(node : Crystal::ASTNode, scope : Array(String)) : References?
+  # Returns why *node* cannot move out of *scope*, with the name of what is in
+  # the way, or `nil` if it can.
+  private def obstacle(node : Crystal::ASTNode, scope : Array(String)) : {Reason, String}?
+    case node
+    when Crystal::VisibilityModifier
+      obstacle(node.exp, scope)
+    when Crystal::Annotation
+      nil
+    when Crystal::ModuleDef, Crystal::Alias, Crystal::AnnotationDef, Crystal::LibDef
+      type_obstacle(node.name, nil, scope)
+    when Crystal::ClassDef
+      type_obstacle(node.name, node.superclass, scope)
+    when Crystal::EnumDef
+      type_obstacle(node.name, node.base_type, scope)
+    when Crystal::Assign
+      constant_obstacle(node.target)
+    when Crystal::TypeDeclaration
+      constant_obstacle(node.var)
+    when Crystal::Def
+      {Reason::Method, node.receiver ? "#{node.receiver}.#{node.name}" : node.name}
+    when Crystal::Macro
+      {Reason::Macro, node.name}
+    when Crystal::Call
+      {Reason::Call, node.obj ? "#{node.obj}.#{node.name}" : node.name}
+    when Crystal::Include
+      {Reason::Include, node.name.to_s}
+    when Crystal::Extend
+      {Reason::Extend, node.name.to_s}
+    when Crystal::MacroIf, Crystal::MacroFor, Crystal::MacroExpression
+      {Reason::MacroCode, ""}
+    else
+      {Reason::Code, ""}
+    end
+  end
+
+  private def constant_obstacle(target : Crystal::ASTNode) : {Reason, String}
+    target.is_a?(Crystal::Path) ? {Reason::Constant, target.names.join("::")} : {Reason::Code, ""}
+  end
+
+  private def type_obstacle(name : Crystal::Path, type : Crystal::ASTNode?, scope : Array(String)) : {Reason, String}?
+    subject = name.names.join("::")
+    return {Reason::Global, subject} if name.global?
+    return {Reason::Repeated, subject} if Syntax.repeats?(name, scope)
+    {Reason::Superclass, subject} if type && !Syntax.paths(type, [] of String, [] of Crystal::Path)
+  end
+
+  # Returns the references of *node* to qualify when it moves out of *scope*.
+  private def references(node : Crystal::ASTNode, scope : Array(String)) : References
     case node
     when Crystal::VisibilityModifier
       references(node.exp, scope)
@@ -109,28 +188,16 @@ class Unnest::Rewriter
       type_references(node.name, node.superclass, node.type_vars, scope)
     when Crystal::EnumDef
       type_references(node.name, node.base_type, nil, scope)
+    else
+      References.new([] of Crystal::Path)
     end
   end
 
   private def type_references(name : Crystal::Path, type : Crystal::ASTNode?, variables : Array(String)?,
-                              scope : Array(String)) : References?
-    return if name.global? || Syntax.repeats?(name, scope)
+                              scope : Array(String)) : References
     paths = [] of Crystal::Path
-    return if type && !Syntax.paths(type, variables || [] of String, paths)
+    Syntax.paths(type, variables || [] of String, paths) if type
     References.new(paths, scope + name.names)
-  end
-
-  # Finds the namespace of *path* in *scope*. Reports *node* as kept if that
-  # fails.
-  private def locate(path : Crystal::Path, scope : Array(String), type : Array(String)?,
-                     node : Crystal::ModuleDef) : Bool
-    found = @index.locate(path.names.first, scope, type)
-    if found.is_a?(Index::Problem)
-      keep(node, scope, path.names.join("::"), found)
-      return false
-    end
-    @namespaces[path] = found
-    true
   end
 
   # Records the edits that remove *node*, and returns the nodes that replace it.
@@ -149,7 +216,7 @@ class Unnest::Rewriter
   end
 
   private def move(node : Crystal::ASTNode, scope : Array(String)) : Nil
-    references(node, scope).try &.paths.each { |path| qualify(path, @namespaces[path]) }
+    references(node, scope).paths.each { |path| qualify(path, @namespaces[path]) }
     node = node.exp if node.is_a?(Crystal::VisibilityModifier)
     case node
     when Crystal::ClassDef, Crystal::ModuleDef, Crystal::EnumDef, Crystal::Alias, Crystal::AnnotationDef, Crystal::LibDef

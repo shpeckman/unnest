@@ -185,7 +185,7 @@ describe Unnest do
     kept = [] of Unnest::Kept
     Unnest.rewrite(source) { |it| kept << it }.should eq("module A::B\n  class C < D::E\n  end\nend\n")
     kept.map(&.to_s).should eq(["module A::B stays: D::E is not declared anywhere"])
-    kept.first.line.should eq(2)
+    kept.first.line.should eq(3)
   end
 
   {
@@ -197,8 +197,47 @@ describe Unnest do
     it "keeps a module if #{reason}" do
       kept = [] of Unnest::Kept
       Unnest.rewrite(source) { |it| kept << it }.should eq(source)
-      kept.map(&.problem).should eq([Unnest::Index::Problem::Inherited])
+      kept.map(&.reason).select(&.name?).should eq([Unnest::Reason::Inherited])
     end
+  end
+
+  # Each is a module `A` and what is said about it.
+  {
+    "# Doc.\nmodule A\n  class B\n  end\nend"                   => {2, "it has a doc comment"},
+    "module A(T)\n  class B\n  end\nend"                        => {1, "it has type parameters"},
+    "module A # x\n  class B\n  end\nend"                       => {1, "its first or last line holds a comment or other code"},
+    "module A\n  class B\n  end\n  X = 1\nend"                  => {4, "it holds the constant X"},
+    "module A\n  class B\n  end\n  X : Int32 = 1\nend"          => {4, "it holds the constant X"},
+    "module A\n  class B\n  end\n  private X = 1\nend"          => {4, "it holds the constant X"},
+    "module A\n  class B\n  end\n  def x\n  end\nend"           => {4, "it holds the method x"},
+    "module A\n  class B\n  end\n  def self.x\n  end\nend"      => {4, "it holds the method self.x"},
+    "module A\n  class B\n  end\n  macro x\n  end\nend"         => {4, "it holds the macro x"},
+    "module A\n  record B\nend"                                 => {2, "it calls record"},
+    "module A\n  class B\n  end\n  include C\nend"              => {4, "it includes C"},
+    "module A\n  class B\n  end\n  extend self\nend"            => {4, "it extends self"},
+    "module A\n  class B\n  end\n  {% if true %}{% end %}\nend" => {4, "it holds macro code"},
+    "module A\n  class ::B\n  end\nend"                         => {2, "it holds ::B, which is outside of it"},
+    "module A\n  class A::B\n  end\nend"                        => {2, "it holds A::B, which repeats its name"},
+    "module A\n  class B < C(typeof(1))\n  end\nend"            => {2, "the superclass of B takes more than type names"},
+    "module A\n  class B\n  end\n  @@x = 1\nend"                => {4, "it holds code other than types"},
+  }.each do |source, (line, reason)|
+    it "tells that #{reason} (line #{line}): #{source.lines.last(2).first.strip}" do
+      kept = [] of Unnest::Kept
+      Unnest.rewrite(source) { |it| kept << it }.should eq(source)
+      kept.map { |it| {it.line, it.to_s} }.should eq([{line, "module A stays: #{reason}"}])
+    end
+  end
+
+  it "tells the first reason of each kind, and leaves names out" do
+    source = "module A\n  X = 1\n  Y = 2\n\n  def x\n  end\n\n  class B < Missing\n  end\nend\n"
+    kept = [] of Unnest::Kept
+    Unnest.rewrite(source) { |it| kept << it }
+    kept.map { |it| {it.reason, it.subject} }.should eq([{Unnest::Reason::Constant, "X"}, {Unnest::Reason::Method, "x"}])
+  end
+
+  it "tells nothing about modules without types" do
+    source = "# Doc.\nmodule A\n  X = 1\n\n  def self.x\n  end\nend\n\nmodule B\nend\n"
+    Unnest.rewrite(source) { |it| fail it.to_s }.should eq(source)
   end
 
   it "keeps a module with a type that repeats its name" do
@@ -342,7 +381,19 @@ describe Unnest::CLI do
       error = IO::Memory.new
       Unnest::CLI.run([path], output, error).should eq(0)
       output.to_s.should be_empty
-      error.to_s.should eq("unnest: #{path}:1: module A stays: Missing is not declared anywhere\n")
+      error.to_s.should eq("unnest: #{path}:2: module A stays: Missing is not declared anywhere\n")
+    end
+  end
+
+  it "tells about modules that hold more than types with --verbose" do
+    with_folder do |folder|
+      path = File.join(folder, "a.cr")
+      File.write(path, "module A\n  X = 1\n\n  class B\n  end\nend\n")
+      {[] of String => "", ["--verbose"] => "unnest: #{path}:2: module A stays: it holds the constant X\n"}.each do |options, text|
+        error = IO::Memory.new
+        Unnest::CLI.run([*options, "--check", path], error, error).should eq(0)
+        error.to_s.should eq(text)
+      end
     end
   end
 

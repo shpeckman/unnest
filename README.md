@@ -31,9 +31,10 @@ make uninstall               # same PREFIX
 ## Usage
 
 ```sh
-unnest src/         # rewrites files in place and prints their paths
-unnest --check src/ # lists files to rewrite; exits with 1 if any
-unnest --diff src/  # shows the changes without writing them
+unnest src/                   # rewrites files in place and prints their paths
+unnest --check src/           # lists files to rewrite; exits with 1 if any
+unnest --diff src/            # shows the changes without writing them
+unnest --verbose --check src/ # also tells why modules stay that hold more than types
 ```
 
 `--diff` needs the `diff` program. Its output works with `git apply` and `patch -p1`. With `--check` as well, `unnest`
@@ -69,14 +70,21 @@ Crystal. For a file outside of a project, it reads the folder you named, or the 
 A module stays as it is if it
 
 - is empty, or holds anything but type definitions, such as constants, methods, macro calls or `include`,
-- holds a type whose superclass is more than a type name, such as `typeof(...)`,
+- holds a type whose superclass takes more than type names, as in `class A < B(typeof(x))`,
 - has type parameters, a doc comment, or a comment on its first or last line.
 
 It also stays if a name to qualify is declared nowhere, is private, or may be declared by a macro, or if a part of its own
 name may mean a type from an included module or a superclass. `unnest` reports these modules to standard error:
 
 ```
-unnest: src/a.cr:1: module UTCP stays: Base is not declared anywhere
+unnest: src/a.cr:2: module UTCP stays: Base is not declared anywhere
+```
+
+With `--verbose`, it also reports modules with types in them that stay for the reasons in the list above, with the first
+constant, method and so on:
+
+```
+unnest: src/utcp.cr:4: module UTCP stays: it holds the constant VERSION
 ```
 
 Two cases go unnoticed, so review the changes and compile the project:

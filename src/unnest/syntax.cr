@@ -4,6 +4,9 @@ require "compiler/crystal/syntax"
 
 # :nodoc:
 module Unnest::Syntax
+  # The macro of the standard library that declares a struct.
+  private RECORD = "record"
+
   # Returns the AST of *source*. Raises `Error` if it is not valid Crystal.
   def self.parse(source : String, doc : Bool = false) : Crystal::ASTNode
     raise Error.new("not valid UTF-8") unless source.valid_encoding?
@@ -21,6 +24,25 @@ module Unnest::Syntax
     when Crystal::Nop         then [] of Crystal::ASTNode
     else                           [node] of Crystal::ASTNode
     end
+  end
+
+  # Returns whether *node* declares a type.
+  def self.type?(node : Crystal::ASTNode) : Bool
+    case node
+    when Crystal::VisibilityModifier then type?(node.exp)
+    when Crystal::Call               then !record(node).nil?
+    when Crystal::ClassDef, Crystal::ModuleDef, Crystal::EnumDef,
+         Crystal::Alias, Crystal::AnnotationDef, Crystal::LibDef
+      true
+    else
+      false
+    end
+  end
+
+  # Returns the name of the struct that *call* declares with `record`, or `nil`
+  # if it does something else.
+  def self.record(call : Crystal::Call) : Crystal::Path?
+    call.args.first?.as?(Crystal::Path) if call.name == RECORD && call.obj.nil?
   end
 
   # Returns whether *path* declares a type in *scope* by starting with the name

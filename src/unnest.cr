@@ -1,6 +1,7 @@
 # src/unnest.cr
 
 require "./unnest/index"
+require "./unnest/reason"
 require "./unnest/rewriter"
 
 # Rewrites types nested in modules to types named by their full path.
@@ -11,17 +12,12 @@ module Unnest
   class Error < Exception
   end
 
-  # A module that stays because *type*, a name in it or a part of its own, may
-  # mean something else outside.
-  record Kept, line : Int32, name : String, type : String, problem : Index::Problem do
+  # A reason why the module *name* stays, found at *line*. *subject* is the name
+  # of what keeps it, or empty if *reason* says it all.
+  record Kept, line : Int32, name : String, reason : Reason, subject : String do
     def to_s(io : IO) : Nil
       io << "module " << name << " stays: "
-      case problem
-      in .unknown?   then io << type << " is not declared anywhere"
-      in .ambiguous? then io << "a macro or an unknown type may declare " << type
-      in .private?   then io << type << " is private"
-      in .inherited? then io << type << " may mean a type from an included module or a superclass"
-      end
+      reason.describe(io, subject)
     end
   end
 
@@ -44,7 +40,8 @@ module Unnest
 
   # :ditto:
   #
-  # Yields the modules that stay only because of a name in them.
+  # Yields the reasons why modules with types in them stay. For a module that holds
+  # other things too, these are the first of each kind.
   def self.rewrite(source : String, index : Index = Index.new.add(source), & : Kept ->) : String
     rewriter = Rewriter.new(source, index)
     rewritten = rewriter.rewrite

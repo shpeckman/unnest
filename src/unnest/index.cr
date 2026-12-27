@@ -1,5 +1,6 @@
 # src/unnest/index.cr
 
+require "./reason"
 require "./syntax"
 
 # The types that Crystal sources declare. Tells what a name in them refers to.
@@ -10,18 +11,6 @@ require "./syntax"
 # index.locate("B", ["A"]) # => ["A"]
 # ```
 class Unnest::Index
-  # Why the type that a name refers to cannot be named from the top level.
-  enum Problem
-    # No source declares the name.
-    Unknown
-    # Macros or unknown types may declare the name.
-    Ambiguous
-    # The type is private in its namespace.
-    Private
-    # The name may mean one that its namespace inherits.
-    Inherited
-  end
-
   # A type whose names another one inherits, as written in *scope*.
   private record Parent, path : Crystal::Path, scope : Array(String)
 
@@ -59,12 +48,12 @@ class Unnest::Index
   #
   # Leaves out the type *except*: a type does not exist yet where its superclass
   # is looked up.
-  def locate(name : String, scope : Array(String), except : Array(String)? = nil) : Array(String) | Problem
+  def locate(name : String, scope : Array(String), except : Array(String)? = nil) : Array(String) | Reason
     found = find(name, scope, except, Set(String).new)
-    return found if found.is_a?(Problem)
+    return found if found.is_a?(Reason)
     # A private type at the top level is visible in its whole file.
     full = found + [name]
-    (2..full.size).any? { |size| any?(full.first(size), &.hidden?) } ? Problem::Private : found
+    (2..full.size).any? { |size| any?(full.first(size), &.hidden?) } ? Reason::Private : found
   end
 
   # Returns whether *name* may mean a type that *scope* inherits. If so,
@@ -123,7 +112,7 @@ class Unnest::Index
   # itself, the names it inherits, then the same in the scopes around it.
   # *visited* has the types whose inherited names are being searched.
   private def find(name : String, scope : Array(String), except : Array(String)?,
-                   visited : Set(String)) : Array(String) | Problem
+                   visited : Set(String)) : Array(String) | Reason
     scope.size.downto(0) do |size|
       current = scope.first(size)
       found = member(name, current, except)
@@ -131,25 +120,25 @@ class Unnest::Index
       found ||= inherited(name, current, except, visited)
       return found if found
     end
-    Problem::Unknown
+    Reason::Unknown
   end
 
-  private def member(name : String, scope : Array(String), except : Array(String)?) : Array(String) | Problem | Nil
+  private def member(name : String, scope : Array(String), except : Array(String)?) : Array(String) | Reason | Nil
     full = scope + [name]
     return if full == except
     return scope if any?(full, &.declared?)
     possible = any?(full, &.possible?)
     # Nothing is left to confuse the name with at the top level.
     return possible ? scope : nil if scope.empty?
-    Problem::Ambiguous if possible || any?(scope, &.open?)
+    Reason::Ambiguous if possible || any?(scope, &.open?)
   end
 
   private def inherited(name : String, scope : Array(String), except : Array(String)?,
-                        visited : Set(String)) : Array(String) | Problem | Nil
+                        visited : Set(String)) : Array(String) | Reason | Nil
     return unless visited.add?(scope.join("::"))
     each_entry(scope) do |entry|
       entry.parents.reverse_each do |parent|
-        type = resolve(parent, visited) || return Problem::Ambiguous
+        type = resolve(parent, visited) || return Reason::Ambiguous
         found = member(name, type, except) || inherited(name, type, except, visited)
         return found if found
       end
@@ -160,7 +149,7 @@ class Unnest::Index
   private def resolve(parent : Parent, visited : Set(String)) : Array(String)?
     names = parent.path.names
     namespace = parent.path.global? ? [] of String : find(names.first, parent.scope, nil, visited.dup)
-    return if namespace.is_a?(Problem)
+    return if namespace.is_a?(Reason)
     full = namespace + names
     full if any?(full, &.declared?) && !any?(full, &.synonym?)
   end
