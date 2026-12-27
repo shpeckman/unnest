@@ -20,16 +20,21 @@ end
 
 ## Install
 
-For x86_64 Linux, download the latest [release](https://github.com/shpeckman/unnest/releases) and run its installer, here
-with the [GitHub CLI](https://cli.github.com):
+On x86_64 Linux, this installs the latest release to `~/.local/bin/unnest`:
 
 ```sh
-gh release download --repo shpeckman/unnest --pattern '*.run'
-sh unnest-*.run --prefix ~/.local # installs ~/.local/bin/unnest
+curl -fsSL https://github.com/shpeckman/unnest/releases/latest/download/install.sh | sh
 ```
 
-To replace an installed version, add `--force`. The program needs glibc, PCRE2, the Boehm GC and `libgcc_s`. It asks the
-installed `crystal` where the standard library is; without it, types of the standard library count as unknown.
+To update, run it with `--force`, which replaces the installed version:
+
+```sh
+curl -fsSL https://github.com/shpeckman/unnest/releases/latest/download/install.sh | sh -s -- --force
+```
+
+To install elsewhere, add `--prefix /opt/unnest` after `sh -s --`, also when you update. The program needs glibc, PCRE2,
+the Boehm GC and `libgcc_s`. It asks the installed `crystal` where the standard library is; without it, types of the
+standard library count as unknown.
 
 ### From source
 
